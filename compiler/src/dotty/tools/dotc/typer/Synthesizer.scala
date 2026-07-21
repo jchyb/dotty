@@ -527,7 +527,7 @@ class Synthesizer(typer: Typer)(using @constructorOnly c: Context):
               // The mirror should be resynthesized if the constructor of the
               // case class `cls` changes. See `sbt-test/source-dependencies/mirror-product`.
               val rec = ctx.compilationUnit.depRecorder
-              rec.addClassDependency(cls, DependencyByMemberRef)
+              rec.addClassDependency(cls, DependencyByMemberRef, fromInlineFinder = false)
               rec.addUsedName(cls.primaryConstructor)
             makeClassProductMirror(pre, cls, None)
           else withErrors(i"$cls is not a generic product because ${cls.whyNotGenericProduct}")
@@ -555,7 +555,7 @@ class Synthesizer(typer: Typer)(using @constructorOnly c: Context):
         // The mirror should be resynthesized if any child of the sealed class
         // `cls` changes. See `sbt-test/source-dependencies/mirror-sum`.
         val rec = ctx.compilationUnit.depRecorder
-        rec.addClassDependency(cls, DependencyByMemberRef)
+        rec.addClassDependency(cls, DependencyByMemberRef, fromInlineFinder = false)
         rec.addUsedName(cls, includeSealedChildren = true)
 
       val elemLabels = cls.children.map(c => ConstantType(Constant(c.name.toString)))

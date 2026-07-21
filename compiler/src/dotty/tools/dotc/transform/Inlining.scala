@@ -89,13 +89,6 @@ class Inlining extends MacroTransform, IdentityDenotTransformer {
       case _ =>
     }
 
-  def newTransformer(using Context): Transformer = new Transformer {
-    override def transform(tree: tpd.Tree)(using Context): tpd.Tree =
-      val rec = ctx.compilationUnit.depRecorder
-      val collector = ExtractInlineDependenciesCollector(rec)
-      InliningTreeMap(collector).transform(tree)
-  }
-
   private class ExtractInlineDependenciesCollector(rec: DependencyRecorder) extends AbstractExtractDependenciesCollector(rec):
     /** Traverse the tree of a source file and record the dependencies and used names which
      *  can be retrieved using `rec`.
@@ -105,6 +98,34 @@ class Inlining extends MacroTransform, IdentityDenotTransformer {
       traverseChildren(tree)
   end ExtractInlineDependenciesCollector
 
+  def newTransformer(using Context): Transformer = new Transformer {
+    override def transform(tree: tpd.Tree)(using Context): tpd.Tree =
+      val rec = ctx.compilationUnit.depRecorder
+      val collector = ExtractInlineDependenciesCollector(rec)
+      val result = InliningTreeMap(collector).transform(tree)
+      val inlineFinder = new tpd.TreeTraverser:
+        override def traverse(tree: Tree)(using Context): Unit =
+          try
+            tree match
+              case tree: Inlined =>
+                collector.traverse(tree)
+              case vd: ValDef if vd.symbol.is(ModuleVal) =>
+                // Don't visit module val
+              case t: Template if t.symbol.owner.is(ModuleClass) =>
+                // Don't visit self type of module class
+                traverse(t.constr)
+                t.parents.foreach(traverse)
+                t.body.foreach(traverse)
+              case _ =>
+                traverseChildren(tree)
+          catch
+            case ex: AssertionError =>
+              println(i"asserted failed while traversing $tree")
+              throw ex
+      inlineFinder.transform(result)
+      result
+  }
+
   private class InliningTreeMap(collector: ExtractInlineDependenciesCollector) extends TreeMapWithTrackedStats {
 
     /** List of top level classes added by macro annotation in a package object.
@@ -112,28 +133,9 @@ class Inlining extends MacroTransform, IdentityDenotTransformer {
      */
     private val newTopClasses = MutableSymbolMap[mutable.ListBuffer[Tree]]()
 
-    val inlineFinder = new tpd.TreeTraverser:
-      override def traverse(tree: Tree)(using Context): Unit =
-        try
-          tree match
-            case tree: Inlined =>
-              collector.traverse(tree)
-            case vd: ValDef if vd.symbol.is(ModuleVal) =>
-              // Don't visit module val
-            case t: Template if t.symbol.owner.is(ModuleClass) =>
-              // Don't visit self type of module class
-              traverse(t.constr)
-              t.parents.foreach(traverse)
-              t.body.foreach(traverse)
-            case _ =>
-              traverseChildren(tree)
-        catch
-          case ex: AssertionError =>
-            println(i"asserted failed while traversing $tree")
-            throw ex
 
     override def transform(tree: Tree)(using Context): Tree = {
-      val result = tree match
+      tree match
         case tree: MemberDef =>
           // Fetch the latest tracked tree (It might have already been transformed by its companion)
           transformMemberDef(getTracked(tree.symbol).getOrElse(tree))
@@ -161,8 +163,6 @@ class Inlining extends MacroTransform, IdentityDenotTransformer {
                 if tree1.tpe.isError then tree1
                 else Inlines.inlineCall(tree1)
           else super.transform(tree)
-      inlineFinder.traverse(result)
-      result
     }
 
     private def transformMemberDef(tree: MemberDef)(using Context) : Tree =

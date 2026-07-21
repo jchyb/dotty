@@ -114,7 +114,7 @@ object ExtractDependencies {
  *  specially, see the subsection "Dependencies introduced by member reference and
  *  inheritance" in the "Name hashing algorithm" section.
  */
-private class ExtractDependenciesCollector(rec: DependencyRecorder) extends AbstractExtractDependenciesCollector(rec):
+private class ExtractDependenciesCollector(rec: DependencyRecorder) extends AbstractExtractDependenciesCollector(rec, fromInlineFinder = false):
   import tpd.*
 
   /** Traverse the tree of a source file and record the dependencies and used names which
@@ -155,7 +155,7 @@ end ExtractDependenciesCollector
  *  specially, see the subsection "Dependencies introduced by member reference and
  *  inheritance" in the "Name hashing algorithm" section.
  */
-trait AbstractExtractDependenciesCollector(rec: DependencyRecorder) extends tpd.TreeTraverser { thisTreeTraverser =>
+trait AbstractExtractDependenciesCollector(rec: DependencyRecorder, fromInlineFinder: Boolean) extends tpd.TreeTraverser { thisTreeTraverser =>
   import tpd.*
 
   private def addMemberRefDependency(sym: Symbol)(using Context): Unit =
@@ -166,7 +166,7 @@ trait AbstractExtractDependenciesCollector(rec: DependencyRecorder) extends tpd.
         val enclOrModuleClass = if (sym.is(ModuleVal)) sym.moduleClass else sym.enclosingClass
         assert(enclOrModuleClass.isClass, s"$enclOrModuleClass, $sym")
 
-        rec.addClassDependency(enclOrModuleClass, DependencyByMemberRef)
+        rec.addClassDependency(enclOrModuleClass, DependencyByMemberRef, fromInlineFinder)
       }
     }
 
@@ -174,13 +174,13 @@ trait AbstractExtractDependenciesCollector(rec: DependencyRecorder) extends tpd.
     // If the tpt is empty, this is a non-SAM lambda, so no need to register
     // an inheritance relationship.
     if !tree.tpt.isEmpty then
-      rec.addClassDependency(tree.tpt.tpe.classSymbol, LocalDependencyByInheritance)
+      rec.addClassDependency(tree.tpt.tpe.classSymbol, LocalDependencyByInheritance, fromInlineFinder)
 
   private def addInheritanceDependencies(tree: Template)(using Context): Unit =
     if (tree.parents.nonEmpty) {
       val depContext = depContextOf(tree.symbol.owner)
       for parent <- tree.parents do
-        rec.addClassDependency(parent.tpe.classSymbol, depContext)
+        rec.addClassDependency(parent.tpe.classSymbol, depContext, fromInlineFinder)
     }
 
   // Only reference DependencyByMacroExpansion if it an be found on the classpath,
@@ -197,7 +197,7 @@ trait AbstractExtractDependenciesCollector(rec: DependencyRecorder) extends tpd.
             val enclOrModuleClass = if (symbol.is(ModuleVal)) symbol.moduleClass else symbol.enclosingClass
             assert(enclOrModuleClass.isClass, s"$enclOrModuleClass, $symbol")
 
-            rec.addClassDependency(enclOrModuleClass, DependencyByMacroExpansion)
+            rec.addClassDependency(enclOrModuleClass, DependencyByMacroExpansion, fromInlineFinder)
           }
       }
       trees.foreach(tree => traverser.traverse(tree.tpe))
@@ -253,7 +253,7 @@ trait AbstractExtractDependenciesCollector(rec: DependencyRecorder) extends tpd.
           // inheritance dependency in the presence of wildcard exports
           // to ensure all new members of `dep` are forwarded to.
           val depContext = depContextOf(ctx.owner.lexicallyEnclosingClass)
-          rec.addClassDependency(dep, depContext)
+          rec.addClassDependency(dep, depContext, fromInlineFinder)
       case t: TypeTree =>
         addTypeDependency(t.tpe)
       case ref: RefTree =>
@@ -449,8 +449,9 @@ class DependencyRecorder {
      */
     private val _classes = util.EqHashMap[Symbol, EnumSet[DependencyContext]]()
 
-    def addDependency(fromClass: Symbol, context: DependencyContext): Unit =
+    def addDependency(fromClass: Symbol, context: DependencyContext, fromInlineFinder: Boolean): Unit =
       val set = _classes.getOrElseUpdate(fromClass, EnumSet.noneOf(classOf[DependencyContext]))
+      if (fromInlineFinder && !set.contains(context)) println("class " + fromClass + " " + context)
       set.add(context)
 
     def classes: Iterator[(Symbol, EnumSet[DependencyContext])] = _classes.iterator
@@ -492,10 +493,10 @@ class DependencyRecorder {
   /** Record a dependency to the class `to` in a given `context`
    *  from the current non-local enclosing class.
   */
-  def addClassDependency(toClass: Symbol, context: DependencyContext)(using Context): Unit =
+  def addClassDependency(toClass: Symbol, context: DependencyContext, fromInlineFinder: Boolean)(using Context): Unit =
     val lastFoundCache = resolveDependencyFromClass
     if (lastFoundCache != null)
-      lastFoundCache.addDependency(toClass, context)
+      lastFoundCache.addDependency(toClass, context, fromInlineFinder)
 
   private val _foundDeps = new util.EqHashMap[Symbol, FoundDepsInClass]
 
